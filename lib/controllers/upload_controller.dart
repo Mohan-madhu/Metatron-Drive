@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:background_downloader/background_downloader.dart';
@@ -17,6 +18,7 @@ class UploadRecord {
     this.status = TaskStatus.enqueued,
     this.sizeBytes = -1,
     this.errorMessage,
+    this.organizationId,
   });
 
   final String taskId;
@@ -27,6 +29,7 @@ class UploadRecord {
   final TaskStatus status;
   final int sizeBytes;
   final String? errorMessage;
+  final String? organizationId;
 
   bool get isFinished => status.isFinalState;
   bool get canRetry => status == TaskStatus.failed;
@@ -45,6 +48,7 @@ class UploadRecord {
     status: status ?? this.status,
     sizeBytes: sizeBytes ?? this.sizeBytes,
     errorMessage: errorMessage ?? this.errorMessage,
+    organizationId: organizationId,
   );
 }
 
@@ -64,14 +68,27 @@ class UploadController extends ChangeNotifier {
   final Map<String, Task> _tasks = {};
   bool _notificationPermissionChecked = false;
   bool _disposed = false;
+  String? _organizationId;
 
   List<UploadRecord> get uploads {
-    final result = _uploads.values.toList()
-      ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+    final result =
+        _uploads.values
+            .where(
+              (item) =>
+                  item.organizationId == null ||
+                  item.organizationId == _organizationId,
+            )
+            .toList()
+          ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
     return result;
   }
 
   int completedVersion = 0;
+
+  void selectOrganization(String? organizationId) {
+    if (_organizationId == organizationId) return;
+    _organizationId = organizationId;
+  }
 
   Future<void> _restoreHistory() async {
     // start() initializes tracking asynchronously during application startup.
@@ -102,6 +119,8 @@ class UploadController extends ChangeNotifier {
     await _ensureNotificationPermission();
     final token = await _tokens.read();
     if (token == null) throw StateError('Your session has expired');
+    final organizationId = await _tokens.readOrganization();
+    if (organizationId == null) throw StateError('Select an organization');
     final task = UploadTask(
       url: '${AppConfig.apiBaseUrl}/files/upload',
       filename: filename,
@@ -109,12 +128,18 @@ class UploadController extends ChangeNotifier {
       baseDirectory: BaseDirectory.applicationSupport,
       fileField: 'file',
       fields: folderId == null ? const {} : {'folderId': folderId},
-      headers: {'Authorization': 'Bearer $token'},
+      headers: {
+        'Authorization': 'Bearer $token',
+        'X-Organization-Id': organizationId,
+      },
       group: 'uploads',
       updates: Updates.statusAndProgress,
       retries: 2,
       displayName: displayName,
-      metaData: displayName,
+      metaData: jsonEncode({
+        'name': displayName,
+        'organizationId': organizationId,
+      }),
     );
     _tasks[task.taskId] = task;
     _uploads[task.taskId] = UploadRecord(
@@ -122,6 +147,7 @@ class UploadController extends ChangeNotifier {
       name: displayName,
       filename: filename,
       createdAt: task.creationTime,
+      organizationId: organizationId,
     );
     notifyListeners();
     final accepted = await FileDownloader().enqueue(task);
@@ -180,22 +206,39 @@ class UploadController extends ChangeNotifier {
     _tasks[record.taskId] = record.task;
     _uploads[record.taskId] = UploadRecord(
       taskId: record.taskId,
-      name: record.task.displayName,
+      name: _taskName(record.task),
       filename: record.task.filename,
       createdAt: record.task.creationTime,
       progress: record.progress.clamp(0, 1),
       status: record.status,
       sizeBytes: record.expectedFileSize,
       errorMessage: record.exception?.description,
+      organizationId: _taskOrganization(record.task),
     );
   }
 
   UploadRecord _fromTask(Task task) => UploadRecord(
     taskId: task.taskId,
-    name: task.displayName,
+    name: _taskName(task),
     filename: task.filename,
     createdAt: task.creationTime,
+    organizationId: _taskOrganization(task),
   );
+
+  Map<String, dynamic>? _taskMetadata(Task task) {
+    try {
+      final value = jsonDecode(task.metaData);
+      return value is Map<String, dynamic> ? value : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  String _taskName(Task task) =>
+      _taskMetadata(task)?['name'] as String? ?? task.displayName;
+
+  String? _taskOrganization(Task task) =>
+      _taskMetadata(task)?['organizationId'] as String?;
 
   Future<void> _deleteStagedFile(Task task) async {
     final file = File(await task.filePath());
@@ -218,9 +261,14 @@ class UploadController extends ChangeNotifier {
     }
     final token = await _tokens.read();
     if (token == null) throw StateError('Your session has expired');
+    final organizationId = await _tokens.readOrganization();
+    if (organizationId == null) throw StateError('Select an organization');
     final retried = original.copyWith(
       taskId: DateTime.now().microsecondsSinceEpoch.toString(),
-      headers: {'Authorization': 'Bearer $token'},
+      headers: {
+        'Authorization': 'Bearer $token',
+        'X-Organization-Id': organizationId,
+      },
       creationTime: DateTime.now(),
       retriesRemaining: original.retries,
     );

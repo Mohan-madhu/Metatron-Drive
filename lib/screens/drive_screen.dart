@@ -44,6 +44,9 @@ class _DriveScreenState extends State<DriveScreen> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    context.read<UploadController>().selectOrganization(
+      context.read<SessionController>().organizationId,
+    );
     final controller = context.read<UploadController>();
     if (_uploadController == controller) return;
     _uploadController?.removeListener(_onUploadChanged);
@@ -250,7 +253,9 @@ class _DriveScreenState extends State<DriveScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final user = context.watch<SessionController>().user!;
+    final session = context.watch<SessionController>();
+    final user = session.user!;
+    final membership = session.membership;
     return PopScope(
       canPop: _path.isEmpty,
       onPopInvokedWithResult: (didPop, result) {
@@ -265,11 +270,13 @@ class _DriveScreenState extends State<DriveScreen> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                _path.isEmpty ? 'Metatron-Drive' : _path.last.name,
+                _path.isEmpty
+                    ? membership?.organization.name ?? 'Metatron-Drive'
+                    : _path.last.name,
                 style: const TextStyle(fontWeight: FontWeight.w800),
               ),
               Text(
-                'Hello, ${user.name.split(' ').first}',
+                'Hello, ${user.name.split(' ').first} • ${membership?.organization.code ?? ''}',
                 style: const TextStyle(
                   fontSize: 12,
                   fontWeight: FontWeight.normal,
@@ -279,6 +286,28 @@ class _DriveScreenState extends State<DriveScreen> {
             ],
           ),
           actions: [
+            PopupMenuButton<String>(
+              tooltip: 'Switch organization',
+              icon: const Icon(Icons.business_outlined),
+              onSelected: session.selectOrganization,
+              itemBuilder: (_) => user.approvedMemberships
+                  .map(
+                    (item) => PopupMenuItem(
+                      value: item.organization.id,
+                      child: Row(
+                        children: [
+                          if (item.organization.id == session.organizationId)
+                            const Padding(
+                              padding: EdgeInsets.only(right: 8),
+                              child: Icon(Icons.check, size: 18),
+                            ),
+                          Text(item.organization.name),
+                        ],
+                      ),
+                    ),
+                  )
+                  .toList(),
+            ),
             IconButton(
               onPressed: () => Navigator.of(context).push(
                 MaterialPageRoute(builder: (_) => const UploadHistoryScreen()),
@@ -412,6 +441,7 @@ class _DriveScreenState extends State<DriveScreen> {
                       file: _files[index],
                       token: _token,
                       api: context.read<ApiClient>(),
+                      organizationId: session.organizationId,
                       onDelete: () => _deleteFile(_files[index]),
                     ),
                   ),
@@ -460,6 +490,15 @@ class _DriveScreenState extends State<DriveScreen> {
             OutlinedButton.icon(
               onPressed: () {
                 Navigator.pop(sheetContext);
+                _joinOrganization();
+              },
+              icon: const Icon(Icons.group_add_outlined),
+              label: const Text('Join another organization'),
+            ),
+            const SizedBox(height: 8),
+            OutlinedButton.icon(
+              onPressed: () {
+                Navigator.pop(sheetContext);
                 context.read<SessionController>().logout();
               },
               icon: const Icon(Icons.logout),
@@ -479,6 +518,56 @@ class _DriveScreenState extends State<DriveScreen> {
         ),
       ),
     );
+  }
+
+  Future<void> _joinOrganization() async {
+    final code = TextEditingController();
+    final submitted = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Join an organization'),
+        content: TextField(
+          controller: code,
+          textCapitalization: TextCapitalization.characters,
+          decoration: const InputDecoration(labelText: 'Organization code'),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Submit request'),
+          ),
+        ],
+      ),
+    );
+    if (submitted != true || !mounted) {
+      code.dispose();
+      return;
+    }
+    try {
+      final message = await context.read<ApiClient>().joinOrganization(
+        code.text.trim().toUpperCase(),
+      );
+      if (mounted) {
+        await context.read<SessionController>().refreshProfile();
+        if (mounted) {
+          ScaffoldMessenger.of(
+            context,
+          ).showSnackBar(SnackBar(content: Text(message)));
+        }
+      }
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(context.read<ApiClient>().messageFrom(error))),
+        );
+      }
+    } finally {
+      code.dispose();
+    }
   }
 
   Future<void> _confirmAccountDeletion() async {
@@ -668,11 +757,13 @@ class _FileCard extends StatelessWidget {
     required this.file,
     required this.token,
     required this.api,
+    required this.organizationId,
     required this.onDelete,
   });
   final DriveFile file;
   final String? token;
   final ApiClient api;
+  final String? organizationId;
   final VoidCallback onDelete;
   @override
   Widget build(BuildContext context) => Card(
@@ -686,7 +777,10 @@ class _FileCard extends StatelessWidget {
             child: file.isImage && token != null
                 ? Image.network(
                     api.contentUrl(file.id),
-                    headers: {'Authorization': 'Bearer $token'},
+                    headers: {
+                      'Authorization': 'Bearer $token',
+                      ..._organizationHeader(organizationId),
+                    },
                     fit: BoxFit.cover,
                     errorBuilder: (_, _, _) =>
                         const Icon(Icons.broken_image_outlined, size: 42),
@@ -740,6 +834,9 @@ class _FileCard extends StatelessWidget {
       ? '${(bytes / 1024).toStringAsFixed(1)} KB'
       : '${(bytes / 1024 / 1024).toStringAsFixed(1)} MB';
 }
+
+Map<String, String> _organizationHeader(String? organizationId) =>
+    organizationId == null ? const {} : {'X-Organization-Id': organizationId};
 
 class _UploadStrip extends StatelessWidget {
   const _UploadStrip();

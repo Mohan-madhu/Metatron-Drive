@@ -12,6 +12,7 @@ class RegisterScreen extends StatefulWidget {
 class _RegisterScreenState extends State<RegisterScreen> {
   final _form = GlobalKey<FormState>();
   final _name = TextEditingController();
+  final _organizationCode = TextEditingController();
   final _username = TextEditingController();
   final _email = TextEditingController();
   final _phone = TextEditingController();
@@ -20,7 +21,14 @@ class _RegisterScreenState extends State<RegisterScreen> {
 
   @override
   void dispose() {
-    for (final value in [_name, _username, _email, _phone, _password]) {
+    for (final value in [
+      _organizationCode,
+      _name,
+      _username,
+      _email,
+      _phone,
+      _password,
+    ]) {
       value.dispose();
     }
     super.dispose();
@@ -30,7 +38,8 @@ class _RegisterScreenState extends State<RegisterScreen> {
     if (!_form.currentState!.validate()) return;
     setState(() => _busy = true);
     try {
-      await context.read<SessionController>().register({
+      final message = await context.read<SessionController>().register({
+        'organizationCode': _organizationCode.text.trim().toUpperCase(),
         'name': _name.text.trim(),
         'username': _username.text.trim().toLowerCase(),
         'email': _email.text.trim().toLowerCase(),
@@ -41,7 +50,11 @@ class _RegisterScreenState extends State<RegisterScreen> {
         'gender': 'Prefer not to say',
         'password': _password.text,
       });
-      if (mounted) Navigator.of(context).popUntil((route) => route.isFirst);
+      if (mounted) {
+        final messenger = ScaffoldMessenger.of(context);
+        Navigator.of(context).popUntil((route) => route.isFirst);
+        messenger.showSnackBar(SnackBar(content: Text(message)));
+      }
     } catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -83,6 +96,18 @@ class _RegisterScreenState extends State<RegisterScreen> {
                       'We create your personal Google Drive folder automatically.',
                     ),
                     const SizedBox(height: 24),
+                    TextFormField(
+                      controller: _organizationCode,
+                      textCapitalization: TextCapitalization.characters,
+                      decoration: const InputDecoration(
+                        labelText: 'Organization code',
+                        prefixIcon: Icon(Icons.business_outlined),
+                      ),
+                      validator: (value) => (value?.trim().length ?? 0) < 4
+                          ? 'Enter your organization code'
+                          : null,
+                    ),
+                    const SizedBox(height: 12),
                     TextFormField(
                       controller: _name,
                       textCapitalization: TextCapitalization.words,

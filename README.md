@@ -2,6 +2,8 @@
 
 Flutter mobile frontend for the private Metatron-Drive file workspace.
 
+The app uses one global account with multiple organization memberships. New accounts apply with an organization code; organization administrators must approve access before login.
+
 ## Run
 
 ```bash

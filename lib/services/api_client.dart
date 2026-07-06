@@ -17,7 +17,13 @@ class ApiClient {
       InterceptorsWrapper(
         onRequest: (options, handler) async {
           final token = await _tokens.read();
-          if (token != null) options.headers['Authorization'] = 'Bearer $token';
+          if (token != null) {
+            options.headers['Authorization'] = 'Bearer $token';
+          }
+          final organizationId = await _tokens.readOrganization();
+          if (organizationId != null) {
+            options.headers['X-Organization-Id'] = organizationId;
+          }
           handler.next(options);
         },
       ),
@@ -53,14 +59,9 @@ class ApiClient {
     );
   }
 
-  Future<({String token, UserProfile user})> register(
-    Map<String, dynamic> input,
-  ) async {
+  Future<String> register(Map<String, dynamic> input) async {
     final response = await dio.post('/auth/register', data: input);
-    return (
-      token: response.data['token'] as String,
-      user: UserProfile.fromJson(response.data['user']),
-    );
+    return response.data['message'] as String;
   }
 
   Future<UserProfile> me() async {
@@ -70,6 +71,21 @@ class ApiClient {
 
   Future<void> deleteAccount(String password) =>
       dio.delete('/retention/account', data: {'password': password});
+
+  Future<OrganizationSummary> lookupOrganization(String code) async {
+    final response = await dio.get(
+      '/organizations/lookup/${Uri.encodeComponent(code)}',
+    );
+    return OrganizationSummary.fromJson(response.data['organization']);
+  }
+
+  Future<String> joinOrganization(String code) async {
+    final response = await dio.post(
+      '/auth/join',
+      data: {'organizationCode': code},
+    );
+    return response.data['message'] as String;
+  }
 
   Future<List<DriveFolder>> folders(String? parentId) async {
     final response = await dio.get(

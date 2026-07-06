@@ -73,7 +73,9 @@ class WhatsDriveApp extends StatelessWidget {
           builder: (context, session, _) => switch (session.status) {
             SessionStatus.loading => const SplashScreen(),
             SessionStatus.signedOut => const LoginScreen(),
-            SessionStatus.signedIn => const DriveScreen(),
+            SessionStatus.signedIn => DriveScreen(
+              key: ValueKey(session.organizationId),
+            ),
           },
         ),
       ),
